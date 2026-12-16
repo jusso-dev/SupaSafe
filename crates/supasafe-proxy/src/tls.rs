@@ -20,12 +20,18 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_rustls::{client::TlsStream as ClientTlsStream, TlsAcceptor, TlsConnector};
 
 /// Install the cryptography provider exactly once per process.
+#[allow(deprecated)]
+fn ring_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
 fn install_provider() {
     use std::sync::Once;
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         // Failing here means another provider was already installed, which is
         // fine.
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
     });
 }
@@ -79,7 +85,9 @@ impl TlsServerConfig {
         }
         let key = load_key(key_path)?;
 
-        let config = ServerConfig::builder()
+        let config = ServerConfig::builder_with_provider(ring_provider())
+            .with_safe_default_protocol_versions()
+            .map_err(|e| TlsError::Config(e.to_string()))?
             .with_no_client_auth()
             .with_single_cert(certs, key)
             .map_err(|e| TlsError::Config(e.to_string()))?;
@@ -137,7 +145,9 @@ impl TlsClientConfig {
     }
 
     fn from_roots(roots: RootCertStore) -> Result<TlsClientConfig, TlsError> {
-        let config = ClientConfig::builder()
+        let config = ClientConfig::builder_with_provider(ring_provider())
+            .with_safe_default_protocol_versions()
+            .map_err(|e| TlsError::Config(e.to_string()))?
             .with_root_certificates(roots)
             .with_no_client_auth();
         Ok(TlsClientConfig {
